@@ -1,16 +1,376 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-    <meta charset='utf-8'>
-    <meta http-equiv='X-UA-Compatible' content='IE=edge'>
-    <title>Page Title</title>
-    <meta name='viewport' content='width=device-width, initial-scale=1'>
-    <link rel='stylesheet' type='text/css' media='screen' href='main.css'>
-    <!-- <script src='main.js'></script> -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World — Hilliness</title>
+<meta name="description" content="How hilly is every country and region on Earth? Hills per 100 km² by topographic prominence, counted from FABDEM and Copernicus DEM.">
+<meta property="og:title" content="World — Hilliness">
+<meta property="og:description" content="How hilly is every country and region on Earth? Hills per 100 km² by topographic prominence, counted from FABDEM and Copernicus DEM.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://ironmaps.github.io/hilly/">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/pmtiles.js"></script>
+<style>
+  :root { --bg:#0f1220; --panel:#171a2b; --ink:#e7e9f3; --muted:#9aa0bd; --line:#2a2f48; --accent:#6baed6; --side:440px; }
+  * { box-sizing: border-box; }
+  html,body { margin:0; height:100%; font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+              background:var(--bg); color:var(--ink); }
+  #app { display:flex; height:100vh; }
+  #side { width:var(--side); min-width:var(--side); height:100%; overflow-y:auto; background:var(--panel);
+          border-right:1px solid var(--line); padding:18px 20px; transition:margin-left .25s ease;
+          scrollbar-width:none; }
+  #side::-webkit-scrollbar { display:none; }
+  #app.collapsed #side { margin-left:calc(-1 * var(--side)); }
+  #map { flex:1; height:100%; }
+  #sidetoggle { position:absolute; top:12px; left:12px; z-index:5; width:34px; height:34px; border-radius:8px;
+                background:var(--panel); color:var(--ink); border:1px solid var(--line); cursor:pointer;
+                font-size:16px; display:none; }
+  #app.collapsed #sidetoggle { display:block; }
+  .head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  h1 { font-size:17px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub { color:var(--muted); font-size:12px; margin-bottom:14px; }
+  .collapse { background:none; border:1px solid var(--line); color:var(--muted); border-radius:7px;
+              cursor:pointer; width:30px; height:28px; font-size:15px; flex:none; }
+  .ctl { margin:15px 0; }
+  .ctl label { display:block; font-size:11px; text-transform:uppercase; letter-spacing:.6px;
+               color:var(--muted); margin-bottom:7px; }
+  .seg { display:flex; gap:5px; }
+  .seg button { flex:1; padding:7px 8px; background:#1e2238; color:var(--ink); border:1px solid var(--line);
+                border-radius:7px; cursor:pointer; font-size:13px; }
+  .seg button.on { background:var(--accent); color:#08131f; border-color:var(--accent); font-weight:600; }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  input[type=search] { width:100%; padding:8px 10px; background:#1e2238; color:var(--ink); font-size:13px;
+                       border:1px solid var(--line); border-radius:7px; }
+  input[type=search]::placeholder { color:var(--muted); }
+  .hval { font-variant-numeric:tabular-nums; color:var(--accent); font-weight:600; }
+  #searchmsg { font-size:11px; color:var(--muted); margin-top:5px; min-height:13px; }
+  #filterbar { display:none; align-items:center; gap:8px; padding:9px 11px; margin:14px 0;
+               background:#1e2238; border:1px solid var(--line); border-radius:7px; font-size:13px; }
+  #filterbar.on { display:flex; }
+  #filterbar b { color:var(--accent); }
+  #clear { margin-left:auto; cursor:pointer; color:var(--muted); border:1px solid var(--line);
+           background:none; border-radius:6px; padding:3px 8px; }
+  .legend { display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); }
+  .legend .row { display:flex; align-items:center; gap:6px; }
+  .legend .sw { width:16px; height:12px; border-radius:2px; }
+  table { width:100%; table-layout:fixed; border-collapse:collapse; margin-top:6px; font-size:12px; }
+  th,td { text-align:left; padding:5px 7px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; cursor:pointer; position:sticky; top:0; background:var(--panel); }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  td:first-child { overflow:hidden; text-overflow:ellipsis; }   /* full name on hover (row title) */
+  th:nth-child(2) { width:86px; } th:nth-child(3) { width:74px; } th:nth-child(4) { width:66px; }
+  tbody tr { cursor:pointer; }
+  tbody tr:hover { background:#1e2238; }
+  tbody tr.sel { background:#243056; }
+  .count { color:var(--muted); font-size:11px; margin-top:12px; }
+  .maplibregl-popup-content { background:#171a2b; color:#e7e9f3; font-size:12px; border-radius:7px;
+                              padding:9px 11px; box-shadow:0 3px 14px rgba(0,0,0,.5); }
+  .maplibregl-popup-content a { color:#7cc4ef; }
+  .maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color:#171a2b; }
+  .maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color:#171a2b; }
+</style>
 </head>
 <body>
-	<p>
-		WIP.
-	</p>    
+<div id="app">
+  <button id="sidetoggle" title="Show panel">☰</button>
+  <div id="side">
+    <div class="head">
+      <div>
+        <h1>World — Hilliness</h1>
+        <div class="sub">Hills per 100&nbsp;km² by topographic prominence · geoBoundaries&nbsp;CGAZ</div>
+      </div>
+      <button class="collapse" id="collapse" title="Hide panel">‹</button>
+    </div>
+
+    <div class="ctl">
+      <input type="search" id="search" placeholder="🔍  Search a country or region…">
+      <div id="searchmsg"></div>
+    </div>
+
+    <div class="ctl">
+      <label>Prominence threshold h = <span class="hval" id="hlabel">100</span> m</label>
+      <input type="range" id="hslider" min="0" max="3" step="1" value="2">
+    </div>
+
+    <div class="ctl">
+      <label>Boundary level</label>
+      <div class="seg" id="levelseg">
+        <button data-level="0">Countries</button>
+        <button data-level="1" class="on">Subdivisions</button>
+      </div>
+    </div>
+
+    <div class="ctl">
+      <label>Basemap</label>
+      <div class="seg" id="baseseg">
+        <button data-base="dark" class="on">Boundaries</button>
+        <button data-base="sat">Satellite</button>
+      </div>
+    </div>
+
+    <div class="ctl">
+      <label>Min area (km²)</label>
+      <div class="seg" id="areaseg">
+        <button data-min="0" class="on">All</button>
+        <button data-min="100">≥100</button>
+        <button data-min="1000">≥1k</button>
+        <button data-min="10000">≥10k</button>
+      </div>
+    </div>
+
+    <div id="filterbar">
+      <span>Filtered: <b id="filtername"></b></span>
+      <button id="clear">clear ✕</button>
+    </div>
+
+    <div class="ctl">
+      <label>Density (hills / 100 km²)</label>
+      <div class="legend" id="legend"></div>
+    </div>
+
+    <div class="count" id="tcount"></div>
+    <table id="tbl"><thead></thead><tbody></tbody></table>
+  </div>
+  <div id="map"></div>
+</div>
+
+<script>
+const H_VALUES = [25, 50, 100, 200];
+const BINS = [0.1, 0.3, 1, 3, 10, 30];
+const RAMP = ["#f7fbff","#deebf7","#c6dbef","#9ecae1","#6baed6","#3182bd","#08519c"];
+const ELEV = ["#67e8f9", "#fde047", "#fb7185", "#f472b6"];   // low -> high, bright on dark
+const LEVELS = ["0", "1"];
+const LNOUN = { "0": "countries", "1": "subdivisions" };
+
+let H = 100, LEVEL = 1, sel = null, SAT = false, MINAREA = 0;   // sel={level,id,name}
+let stats = [], BBOX = {};
+
+const dcol = () => "d" + H, ncol = () => "n" + H;
+
+function fillExpr() {
+  const e = ["step", ["coalesce", ["get", dcol()], 0], RAMP[0]];
+  BINS.forEach((b, i) => { e.push(b, RAMP[i + 1]); });
+  return e;
+}
+function pointFilter() {
+  const f = ["all", ["==", ["get", "h"], H]];
+  if (sel) f.push(sel.level === 0 ? ["any", ["==", ["get", "l0"], sel.id], ["==", ["get", "s0"], sel.id]] : ["==", ["get", "l" + sel.level], sel.id]);
+  return f;
+}
+
+// ---- MapLibre ----
+const protocol = new pmtiles.Protocol();
+maplibregl.addProtocol("pmtiles", protocol.tile);
+
+const layers = [
+  { id: "bg", type: "background", paint: { "background-color": "#0f1220" } },
+  { id: "base-sat", type: "raster", source: "base-sat", layout: { visibility: "none" } },
+];
+for (const lv of LEVELS) {                     // choropleth + borders from the vector-tile bounds
+  const sl = "adm" + lv;
+  layers.push({ id: sl + "-fill", type: "fill", source: "bounds", "source-layer": sl,
+    layout: { visibility: lv === "1" ? "visible" : "none" },
+    paint: { "fill-color": fillExpr(),
+             "fill-opacity": ["interpolate", ["linear"], ["zoom"], 3, 0.5, 6, 0.28, 8, 0.1] } });
+  layers.push({ id: sl + "-line", type: "line", source: "bounds", "source-layer": sl,
+    layout: { visibility: lv === "1" ? "visible" : "none" },
+    paint: { "line-color": "#3a4066", "line-width": lv === "0" ? 0.8 : 0.4 } });
+  layers.push({ id: sl + "-sel", type: "line", source: "bounds", "source-layer": sl,
+    filter: ["==", ["get", "id"], "___none___"],
+    paint: { "line-color": "#ffd166", "line-width": 2 } });
+}
+// Areas CGAZ assigns to no single country. They ride in their own layer — shaded by their
+// own density exactly like every other region, but absent from adm0/adm1, so the hover and
+// click handlers below can never fire on them. Their summits stay visible and clickable.
+layers.push({ id: "unattributed-fill", type: "fill", source: "bounds", "source-layer": "disputed",
+  layout: { visibility: "none" },        // country level only; LEVEL starts at 1
+  paint: { "fill-color": fillExpr(),
+           "fill-opacity": ["interpolate", ["linear"], ["zoom"], 3, 0.5, 6, 0.28, 8, 0.1] } });
+layers.push({ id: "unattributed-line", type: "line", source: "bounds", "source-layer": "disputed",
+  paint: { "line-color": "#8a93ad", "line-width": 0.7, "line-dasharray": [3, 2] } });
+// countries with no source DEM (see NODATA_ISO3): flat grey, never a density, never a row
+layers.push({ id: "nodata-fill", type: "fill", source: "bounds", "source-layer": "nodata",
+  paint: { "fill-color": "#575d75",
+           "fill-opacity": ["interpolate", ["linear"], ["zoom"], 3, 0.65, 6, 0.4, 8, 0.2] } });
+layers.push({ id: "summits", type: "circle", source: "summits", "source-layer": "summits",
+  filter: pointFilter(),
+  paint: {
+    "circle-radius": ["interpolate", ["linear"], ["zoom"], 4, 2, 6, 2.8, 8, 3.6, 11, 5, 14, 7],
+    "circle-color": ["interpolate", ["linear"], ["get", "e"], 0, ELEV[0], 1200, ELEV[1], 3000, ELEV[2], 5000, ELEV[3]],
+    "circle-opacity": 0.92, "circle-stroke-width": 0,
+  } });
+
+const map = new maplibregl.Map({
+  container: "map",
+  style: {
+    version: 8,
+    sources: {
+      "base-sat": { type: "raster", tileSize: 256,
+              tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+              attribution: "© Esri, Maxar, Earthstar Geographics" },
+      summits: { type: "vector", url: "pmtiles://https://tiles.getlake.app/world_map_geob_points.pmtiles" },
+      bounds: { type: "vector", url: "pmtiles://https://tiles.getlake.app/world_map_geob_bounds.pmtiles", promoteId: "id", attribution: "Summits: FABDEM (Univ. of Bristol), Copernicus DEM © DLR e.V. / Airbus, provided under COPERNICUS by the EU and ESA · Boundaries: <a href=\"https://www.geoboundaries.org\">geoBoundaries</a> CGAZ (CC BY 4.0), <a href=\"https://www.naturalearthdata.com\">Natural Earth</a> · Map &amp; data CC BY-NC-SA 4.0" },
+    },
+    layers,
+  },
+  center: [8, 30], zoom: 1.6,
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+map.on("load", () => { buildLegend(); loadStats(); });
+
+// ---- controls ----
+document.getElementById("hslider").oninput = e => {
+  H = H_VALUES[+e.target.value]; document.getElementById("hlabel").textContent = H; refresh();
+};
+document.querySelectorAll("#levelseg button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#levelseg button").forEach(x => x.classList.remove("on"));
+  b.classList.add("on"); LEVEL = +b.dataset.level; clearSel(); refresh();
+});
+document.getElementById("clear").onclick = clearSel;
+document.getElementById("collapse").onclick = () => document.getElementById("app").classList.add("collapsed");
+document.getElementById("sidetoggle").onclick = () => document.getElementById("app").classList.remove("collapsed");
+document.querySelectorAll("#baseseg button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#baseseg button").forEach(x => x.classList.remove("on"));
+  b.classList.add("on"); SAT = b.dataset.base === "sat";
+  map.setLayoutProperty("base", "visibility", SAT ? "none" : "visible");
+  map.setLayoutProperty("base-sat", "visibility", SAT ? "visible" : "none");
+  refresh();
+});
+document.querySelectorAll("#areaseg button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#areaseg button").forEach(x => x.classList.remove("on"));
+  b.classList.add("on"); MINAREA = +b.dataset.min; renderTable();
+});
+
+// ---- location search: client-side over stats.json ----
+// Nominatim's usage policy forbids backing a public site's search box with it, and it
+// blocks by referrer. Every country and subdivision is already in stats with a bbox, so
+// the geocoder was never needed for what this box actually searches.
+function norm(s) { return (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
+function doSearch(q) {
+  if (!q) return;
+  const n = norm(q);
+  const hit = stats.filter(r => norm(r.name).includes(n) || norm(r.country).includes(n))
+    .sort((a, b) => (norm(b.name) === n) - (norm(a.name) === n)   // exact name first,
+                 || a.level - b.level                             // then country over subdivision,
+                 || b.area - a.area)[0];                          // then the biggest
+  if (!hit) { searchMsg.textContent = "no match"; return; }
+  selectRegion(hit.level, hit.id, hit.name, true);
+  searchMsg.textContent = hit.country && hit.country !== hit.name
+                        ? hit.name + " \u00b7 " + hit.country : hit.name;
+}
+const searchBox = document.getElementById("search"), searchMsg = document.getElementById("searchmsg");
+searchBox.addEventListener("keydown", e => { if (e.key === "Enter") doSearch(searchBox.value.trim()); });
+
+function refresh() {
+  const fe = fillExpr();
+  for (const lv of LEVELS) {
+    const on = (+lv === LEVEL);
+    map.setPaintProperty("adm" + lv + "-fill", "fill-color", fe);
+    map.setLayoutProperty("adm" + lv + "-fill", "visibility", (on && !SAT) ? "visible" : "none");
+    map.setLayoutProperty("adm" + lv + "-line", "visibility", on ? "visible" : "none");
+    map.setPaintProperty("adm" + lv + "-line", "line-color", SAT ? "rgba(255,255,255,0.55)" : "#3a4066");
+    map.setFilter("adm" + lv + "-sel",
+      (sel && sel.level === +lv) ? ["==", ["get", "id"], sel.id] : ["==", ["get", "id"], "___none___"]);
+  }
+  map.setPaintProperty("unattributed-fill", "fill-color", fe);
+  // at subdivision level adm1 paints (and handles) them; this stand-in is only for country level
+  map.setLayoutProperty("unattributed-fill", "visibility", (LEVEL === 0 && !SAT) ? "visible" : "none");
+  map.setPaintProperty("unattributed-line", "line-color", SAT ? "rgba(255,255,255,0.7)" : "#7b83aa");
+  map.setLayoutProperty("nodata-fill", "visibility", SAT ? "none" : "visible");
+  map.setFilter("summits", pointFilter());
+  renderTable();
+}
+
+function selectRegion(level, id, name, fly) {
+  sel = { level, id, name };
+  document.getElementById("filterbar").classList.add("on");
+  const s = stats.find(r => r.level === level && r.id === id);
+  document.getElementById("filtername").textContent = name + (s && s.note ? " · " + s.note : "");
+  refresh();
+  if (fly && BBOX[id]) {
+    const b = BBOX[id];
+    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 60, duration: 700, maxZoom: 9 });
+  }
+}
+function clearSel() { sel = null; document.getElementById("filterbar").classList.remove("on"); refresh(); }
+
+// click a polygon to filter — but if a summit sits under the cursor, let its popup win
+for (const lv of LEVELS) {
+  const fill = "adm" + lv + "-fill";
+  map.on("click", fill, e => {
+    if (map.queryRenderedFeatures(e.point, { layers: ["summits"] }).length) return;
+    const p = e.features[0].properties;
+    selectRegion(+lv, p.id, p.name, true);
+  });
+  map.on("mousemove", fill, e => {
+    if (+lv !== LEVEL) return;
+    map.getCanvas().style.cursor = "pointer";
+    const p = e.features[0].properties;
+    const c = (p.country && p.country !== "—" && p.country !== p.name) ? ` · ${esc(p.country)}` : "";
+    hoverPop.setLngLat(e.lngLat)
+      .setHTML(`<b>${esc(p.name)}</b>${c}<br>${(+p[dcol()]).toFixed(2)} hills/100&nbsp;km² · h≥${H}m${p.note ? '<br>' + esc(p.note) : ''}`).addTo(map);
+  });
+  map.on("mouseleave", fill, () => { map.getCanvas().style.cursor = ""; hoverPop.remove(); });
+}
+const hoverPop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 8 });
+
+// click a summit -> popup with coords + external map links
+map.on("click", "summits", e => {
+  const f = e.features[0], [lon, lat] = f.geometry.coordinates;
+  const g = `https://www.google.com/maps?q=${lat},${lon}`;
+  const o = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=13/${lat}/${lon}`;
+  new maplibregl.Popup({ closeButton: true, offset: 6 })
+    .setLngLat(f.geometry.coordinates)
+    .setHTML(`<b>${esc(f.properties.e)} m</b> · prominence ≥ ${esc(f.properties.h)} m<br>` +
+             `${lat.toFixed(4)}, ${lon.toFixed(4)}<br>` +
+             `<a href="${g}" target="_blank" rel="noopener">Google&nbsp;Maps</a> · ` +
+             `<a href="${o}" target="_blank" rel="noopener">OpenStreetMap</a>`)
+    .addTo(map);
+});
+map.on("mouseenter", "summits", () => map.getCanvas().style.cursor = "crosshair");
+map.on("mouseleave", "summits", () => map.getCanvas().style.cursor = "");
+
+// ---- data / table ----
+function loadStats() {
+  fetch("world_map_geob_stats.json").then(r => r.json()).then(j => {
+    stats = j; j.forEach(r => { if (r.bbox) BBOX[r.id] = r.bbox; }); renderTable();
+  });
+}
+function renderTable() {
+  const rows = stats.filter(r => r.level === LEVEL)
+    .filter(r => !r.nc || (sel && sel.id === r.id))   // no-country zones stay off the listing
+    .filter(r => r.area >= MINAREA)
+    .filter(r => !sel || (sel.level === LEVEL ? r.id === sel.id : r.l0 === sel.id))
+    .sort((a, b) => b[dcol()] - a[dcol()]);
+  const noun = LEVEL === 0 ? "Country" : "Subdivision";
+  document.querySelector("#tbl thead").innerHTML =
+    `<tr><th>${noun}</th><th class="num">km²</th><th class="num">hills</th><th class="num">/100km²</th></tr>`;
+  const tb = document.querySelector("#tbl tbody");
+  tb.innerHTML = rows.slice(0, 500).map(r =>
+    `<tr data-id="${esc(r.id)}" title="${esc(r.name + (r.country && r.country !== r.name ? " · " + r.country : ""))}"><td>${esc(r.name)}</td>` +
+    `<td class="num">${fmt(r.area)}</td><td class="num">${fmt(r[ncol()])}</td>` +
+    `<td class="num">${r[dcol()].toFixed(2)}</td></tr>`).join("");
+  document.getElementById("tcount").textContent =
+    `${rows.length} ${LNOUN[LEVEL]} · h≥${H}m` + (sel ? ` · in ${sel.name}` : "");
+  tb.querySelectorAll("tr").forEach(tr => {
+    if (sel && tr.dataset.id === sel.id) tr.classList.add("sel");
+    tr.onclick = () => { const r = rows.find(x => x.id === tr.dataset.id); selectRegion(LEVEL, r.id, r.name, true); };
+  });
+}
+function buildLegend() {
+  const labels = ["<0.1", "0.1–0.3", "0.3–1", "1–3", "3–10", "10–30", "≥30"];
+  document.getElementById("legend").innerHTML =
+    RAMP.map((c, i) => `<div class="row"><span class="sw" style="background:${c}"></span>${labels[i]}</div>`).join("") +
+    `<div class="row" style="opacity:.75"><span class="sw" style="background:transparent;` +
+    `outline:1px dashed #8a93ad;outline-offset:-1px"></span>no country assigned</div>` +
+    `<div class="row" style="opacity:.75"><span class="sw" style="background:#575d75">` +
+    `</span>no elevation data</div>`;
+}
+// names come from third-party boundary data and the tile host: never raw into HTML
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`); }
+function fmt(n) { n = +n; return n >= 1e4 ? Math.round(n).toLocaleString() : n >= 100 ? Math.round(n) : n.toFixed(1); }
+</script>
 </body>
 </html>
