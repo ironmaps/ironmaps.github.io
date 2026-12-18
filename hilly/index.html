@@ -19,7 +19,9 @@
               background:var(--bg); color:var(--ink); }
   #app { display:flex; height:100vh; }
   #side { width:var(--side); min-width:var(--side); height:100%; overflow-y:auto; background:var(--panel);
-          border-right:1px solid var(--line); padding:18px 20px; transition:margin-left .25s ease; }
+          border-right:1px solid var(--line); padding:18px 20px; transition:margin-left .25s ease;
+          scrollbar-width:none; }
+  #side::-webkit-scrollbar { display:none; }
   #app.collapsed #side { margin-left:calc(-1 * var(--side)); }
   #map { flex:1; height:100%; }
   #sidetoggle { position:absolute; top:12px; left:12px; z-index:5; width:34px; height:34px; border-radius:8px;
@@ -53,10 +55,12 @@
   .legend { display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); }
   .legend .row { display:flex; align-items:center; gap:6px; }
   .legend .sw { width:16px; height:12px; border-radius:2px; }
-  table { width:100%; border-collapse:collapse; margin-top:6px; font-size:12px; }
+  table { width:100%; table-layout:fixed; border-collapse:collapse; margin-top:6px; font-size:12px; }
   th,td { text-align:left; padding:5px 7px; border-bottom:1px solid var(--line); white-space:nowrap; }
   th { color:var(--muted); font-weight:600; cursor:pointer; position:sticky; top:0; background:var(--panel); }
   td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  td:first-child { overflow:hidden; text-overflow:ellipsis; }   /* full name on hover (row title) */
+  th:nth-child(2) { width:86px; } th:nth-child(3) { width:74px; } th:nth-child(4) { width:66px; }
   tbody tr { cursor:pointer; }
   tbody tr:hover { background:#1e2238; }
   tbody tr.sel { background:#243056; }
@@ -345,7 +349,7 @@ function renderTable() {
     `<tr><th>${noun}</th><th class="num">km²</th><th class="num">hills</th><th class="num">/100km²</th></tr>`;
   const tb = document.querySelector("#tbl tbody");
   tb.innerHTML = rows.slice(0, 500).map(r =>
-    `<tr data-id="${esc(r.id)}" title="${esc(r.country || r.name)}"><td>${esc(r.name)}</td>` +
+    `<tr data-id="${esc(r.id)}" title="${esc(r.name + (r.country && r.country !== r.name ? " · " + r.country : ""))}"><td>${esc(r.name)}</td>` +
     `<td class="num">${fmt(r.area)}</td><td class="num">${fmt(r[ncol()])}</td>` +
     `<td class="num">${r[dcol()].toFixed(2)}</td></tr>`).join("");
   document.getElementById("tcount").textContent =
