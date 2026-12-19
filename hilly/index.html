@@ -70,6 +70,12 @@
   .maplibregl-popup-content a { color:#7cc4ef; }
   .maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color:#171a2b; }
   .maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color:#171a2b; }
+  #saved .row { display:flex; align-items:center; gap:8px; padding:5px 0; font-size:12px; cursor:pointer;
+                border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
+  #saved .row:hover { color:var(--accent); }
+  #saved .x { margin-left:auto; background:none; border:none; color:var(--muted); cursor:pointer; }
+  .popsave { margin-top:7px; background:#1e2238; color:var(--ink); border:1px solid var(--line);
+             border-radius:6px; padding:3px 9px; cursor:pointer; font-size:12px; }
 </style>
 </head>
 <body>
@@ -123,6 +129,11 @@
     <div id="filterbar">
       <span>Filtered: <b id="filtername"></b></span>
       <button id="clear">clear ✕</button>
+    </div>
+
+    <div class="ctl" id="savedbox" hidden>
+      <label>Saved points (this browser)</label>
+      <div id="saved"></div>
     </div>
 
     <div class="ctl">
@@ -204,6 +215,7 @@ layers.push({ id: "summits", type: "circle", source: "summits", "source-layer": 
 
 const map = new maplibregl.Map({
   container: "map",
+  locale: { "GeolocateControl.FindMyLocation": "Navigate here" },
   style: {
     version: 8,
     sources: {
@@ -218,7 +230,35 @@ const map = new maplibregl.Map({
   center: [8, 30], zoom: 1.6,
 });
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-map.on("load", () => { buildLegend(); loadStats(); });
+map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: false },
+                                                fitBoundsOptions: { maxZoom: 11 } }), "top-right");
+map.on("load", () => {
+  buildLegend(); loadStats();
+  map.addSource("saved", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "saved", type: "circle", source: "saved", paint: { "circle-radius": 7,
+    "circle-color": "#facc15", "circle-stroke-color": "#0f1220", "circle-stroke-width": 2 } });
+  renderSaved();
+});
+
+// ---- saved points: kept in this browser only (localStorage) ----
+let saved = [];
+try { saved = JSON.parse(localStorage.getItem("hilly.saved") || "[]").filter(p => isFinite(p.lat) && isFinite(p.lon)); } catch {}
+const ptKey = p => (+p.lat).toFixed(5) + "," + (+p.lon).toFixed(5);
+function renderSaved() {
+  localStorage.setItem("hilly.saved", JSON.stringify(saved));
+  map.getSource("saved")?.setData({ type: "FeatureCollection", features: saved.map(p =>
+    ({ type: "Feature", geometry: { type: "Point", coordinates: [+p.lon, +p.lat] }, properties: {} })) });
+  document.getElementById("savedbox").hidden = !saved.length;
+  document.getElementById("saved").innerHTML = saved.map((p, i) =>
+    `<div class="row" data-i="${i}"><span>★ ${esc(p.e)} m · ${(+p.lat).toFixed(4)}, ${(+p.lon).toFixed(4)}</span>` +
+    `<button class="x" title="Remove">✕</button></div>`).join("");
+}
+document.getElementById("saved").onclick = e => {
+  const row = e.target.closest(".row"); if (!row) return;
+  const p = saved[+row.dataset.i];
+  if (e.target.classList.contains("x")) { saved.splice(+row.dataset.i, 1); renderSaved(); }
+  else map.flyTo({ center: [+p.lon, +p.lat], zoom: Math.max(map.getZoom(), 11) });
+};
 
 // ---- controls ----
 document.getElementById("hslider").oninput = e => {
@@ -321,13 +361,19 @@ map.on("click", "summits", e => {
   const f = e.features[0], [lon, lat] = f.geometry.coordinates;
   const g = `https://www.google.com/maps?q=${lat},${lon}`;
   const o = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=13/${lat}/${lon}`;
-  new maplibregl.Popup({ closeButton: true, offset: 6 })
+  const pop = new maplibregl.Popup({ closeButton: true, offset: 6 })
     .setLngLat(f.geometry.coordinates)
     .setHTML(`<b>${esc(f.properties.e)} m</b> · prominence ≥ ${esc(f.properties.h)} m<br>` +
              `${lat.toFixed(4)}, ${lon.toFixed(4)}<br>` +
              `<a href="${g}" target="_blank" rel="noopener">Google&nbsp;Maps</a> · ` +
-             `<a href="${o}" target="_blank" rel="noopener">OpenStreetMap</a>`)
+             `<a href="${o}" target="_blank" rel="noopener">OpenStreetMap</a><br>` +
+             `<button class="popsave"></button>`)
     .addTo(map);
+  const pt = { lat, lon, e: f.properties.e, h: f.properties.h }, b = pop.getElement().querySelector(".popsave");
+  const isSaved = () => saved.some(p => ptKey(p) === ptKey(pt));
+  const label = () => b.textContent = isSaved() ? "★ Saved" : "☆ Save point";
+  b.onclick = () => { saved = isSaved() ? saved.filter(p => ptKey(p) !== ptKey(pt)) : [...saved, pt]; renderSaved(); label(); };
+  label();
 });
 map.on("mouseenter", "summits", () => map.getCanvas().style.cursor = "crosshair");
 map.on("mouseleave", "summits", () => map.getCanvas().style.cursor = "");
