@@ -52,9 +52,13 @@
   #filterbar b { color:var(--accent); }
   #clear { margin-left:auto; cursor:pointer; color:var(--muted); border:1px solid var(--line);
            background:none; border-radius:6px; padding:3px 8px; }
-  .legend { display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); }
-  .legend .row { display:flex; align-items:center; gap:6px; }
-  .legend .sw { width:16px; height:12px; border-radius:2px; }
+  .legend { font-size:11px; color:var(--muted); }
+  .legend .bar, .legend .ticks { display:grid; grid-template-columns:repeat(7, 1fr); }
+  .legend .bar { height:10px; border-radius:3px; overflow:hidden; }
+  .legend .ticks span { text-align:right; transform:translateX(50%); font-variant-numeric:tabular-nums; }
+  .legend .keys { display:flex; gap:14px; margin-top:7px; opacity:.8; }
+  .legend .keys span { display:flex; align-items:center; gap:5px; }
+  .legend .sw { width:14px; height:10px; border-radius:2px; }
   table { width:100%; table-layout:fixed; border-collapse:collapse; margin-top:6px; font-size:12px; }
   th,td { text-align:left; padding:5px 7px; border-bottom:1px solid var(--line); white-space:nowrap; }
   th { color:var(--muted); font-weight:600; cursor:pointer; position:sticky; top:0; background:var(--panel); }
@@ -76,6 +80,13 @@
   #saved .x { margin-left:auto; background:none; border:none; color:var(--muted); cursor:pointer; }
   .popsave { margin-top:7px; background:#1e2238; color:var(--ink); border:1px solid var(--line);
              border-radius:6px; padding:3px 9px; cursor:pointer; font-size:12px; }
+  @media (max-width: 700px) {
+    #app { flex-direction:column-reverse; }
+    #side { width:100%; min-width:0; height:45vh; border-right:none; border-top:1px solid var(--line);
+            padding:12px 14px; }
+    #app.collapsed #side { margin-left:0; display:none; }
+    #map { min-height:0; }
+  }
 </style>
 </head>
 <body>
@@ -85,7 +96,7 @@
     <div class="head">
       <div>
         <h1>World — Hilliness</h1>
-        <div class="sub">Hills per 100&nbsp;km² by topographic prominence · geoBoundaries&nbsp;CGAZ</div>
+        <div class="sub">Hills per 100&nbsp;km². A hill is a peak that rises at least <i>h</i>&nbsp;metres above the lowest pass to higher ground (its prominence).</div>
       </div>
       <button class="collapse" id="collapse" title="Hide panel">‹</button>
     </div>
@@ -119,9 +130,9 @@
     <div class="ctl">
       <label>Min area (km²)</label>
       <div class="seg" id="areaseg">
-        <button data-min="0" class="on">All</button>
+        <button data-min="0">All</button>
         <button data-min="100">≥100</button>
-        <button data-min="1000">≥1k</button>
+        <button data-min="1000" class="on">≥1k</button>
         <button data-min="10000">≥10k</button>
       </div>
     </div>
@@ -155,7 +166,19 @@ const ELEV = ["#67e8f9", "#fde047", "#fb7185", "#f472b6"];   // low -> high, bri
 const LEVELS = ["0", "1"];
 const LNOUN = { "0": "countries", "1": "subdivisions" };
 
-let H = 100, LEVEL = 1, sel = null, SAT = false, MINAREA = 0;   // sel={level,id,name}
+let H = 100, LEVEL = 1, sel = null, SAT = false, MINAREA = 1000;   // sel={level,id,name}
+// shared-link state in the URL hash: h, lv, sel=<level>:<id>  (map=zoom/lat/lng is MapLibre's own)
+const Q = new URLSearchParams(location.hash.slice(1));
+if (H_VALUES.includes(+Q.get("h"))) H = +Q.get("h");
+if (LEVELS.includes(Q.get("lv"))) LEVEL = +Q.get("lv");
+document.getElementById("hslider").value = H_VALUES.indexOf(H);
+document.getElementById("hlabel").textContent = H;
+document.querySelectorAll("[data-level]").forEach(b => b.classList.toggle("on", +b.dataset.level === LEVEL));
+function saveState() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  p.set("h", H); p.set("lv", LEVEL); sel ? p.set("sel", sel.level + ":" + sel.id) : p.delete("sel");
+  history.replaceState(history.state, "", "#" + decodeURIComponent(p.toString()));
+}
 let stats = [], BBOX = {};
 
 const dcol = () => "d" + H, ncol = () => "n" + H;
@@ -215,6 +238,7 @@ layers.push({ id: "summits", type: "circle", source: "summits", "source-layer": 
 
 const map = new maplibregl.Map({
   container: "map",
+  hash: "map",
   locale: { "GeolocateControl.FindMyLocation": "Navigate here" },
   style: {
     version: 8,
@@ -234,6 +258,8 @@ map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAc
                                                 fitBoundsOptions: { maxZoom: 11 } }), "top-right");
 map.on("load", () => {
   buildLegend(); loadStats();
+  // narrow screens get MapLibre's compact (i) attribution, but it starts open over a third of the map
+  document.querySelector(".maplibregl-compact-show")?.classList.remove("maplibregl-compact-show");
   map.addSource("saved", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addLayer({ id: "saved", type: "circle", source: "saved", paint: { "circle-radius": 7,
     "circle-color": "#facc15", "circle-stroke-color": "#0f1220", "circle-stroke-width": 2 } });
@@ -321,6 +347,7 @@ function refresh() {
   map.setLayoutProperty("nodata-fill", "visibility", SAT ? "none" : "visible");
   map.setFilter("summits", pointFilter());
   renderTable();
+  saveState();
 }
 
 function selectRegion(level, id, name, fly) {
@@ -382,6 +409,8 @@ map.on("mouseleave", "summits", () => map.getCanvas().style.cursor = "");
 function loadStats() {
   fetch("world_map_geob_stats.json").then(r => r.json()).then(j => {
     stats = j; j.forEach(r => { if (r.bbox) BBOX[r.id] = r.bbox; }); renderTable();
+    const [l, id] = (Q.get("sel") || "").split(":"), r = stats.find(r => r.level === +l && r.id === id);
+    if (r) selectRegion(r.level, r.id, r.name, !Q.has("map"));
   });
 }
 function renderTable() {
@@ -406,13 +435,11 @@ function renderTable() {
   });
 }
 function buildLegend() {
-  const labels = ["<0.1", "0.1–0.3", "0.3–1", "1–3", "3–10", "10–30", "≥30"];
   document.getElementById("legend").innerHTML =
-    RAMP.map((c, i) => `<div class="row"><span class="sw" style="background:${c}"></span>${labels[i]}</div>`).join("") +
-    `<div class="row" style="opacity:.75"><span class="sw" style="background:transparent;` +
-    `outline:1px dashed #8a93ad;outline-offset:-1px"></span>no country assigned</div>` +
-    `<div class="row" style="opacity:.75"><span class="sw" style="background:#575d75">` +
-    `</span>no elevation data</div>`;
+    `<div class="bar">${RAMP.map(c => `<span style="background:${c}"></span>`).join("")}</div>` +
+    `<div class="ticks">${BINS.map(b => `<span>${b}</span>`).join("")}</div>` +
+    `<div class="keys"><span><i class="sw" style="outline:1px dashed #8a93ad;outline-offset:-1px"></i>no country</span>` +
+    `<span><i class="sw" style="background:#575d75"></i>no elevation data</span></div>`;
 }
 // names come from third-party boundary data and the tile host: never raw into HTML
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`); }
